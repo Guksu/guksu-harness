@@ -176,6 +176,23 @@ v2.x는 훅을 `.claude/hooks/`, 추적 기록을 `.claude/harness-install.json`
 
 빈 `.claude/hooks/` 디렉터리는 남을 수 있다. 이동 후 `.gitignore`의 백업·상태 파일 경로를 `.agents/`로 바꾼다. 이동 전 상태는 백업으로 복원할 수 있다.
 
+## 설치 기록 없는 옛 설치본 옮기기
+
+2.3.0보다 오래된 설치본은 훅을 `.claude/hooks/`에 두고 설치 기록(`.claude/harness-install.json`·`.agents/harness-install.json`)이 없다. `update`는 기록이 없으면 "설치 기록이 없습니다. init을 사용하세요"로 멈추고, `status`는 훅마다 "이전 위치에 있습니다. update로 이동하세요"를 보인다. 이 경우 `update`가 아니라 아래 순서로 옮긴다. 작업 브랜치에서 하고, 옛 훅이 git 명령을 막으면 앱 밖의 터미널에서 한다.
+
+1. 고친 설정 파일을 새 위치로 옮긴다.
+   `mkdir -p .agents/hooks && git mv .claude/hooks/*.config.json .agents/hooks/`
+2. `.claude/settings.json`에서 `.claude/hooks/`를 가리키는 훅 등록을 지운다. 모두 이 도구가 넣은 등록이면 `hooks` 객체를 통째로 지운다. `permissions`는 그대로 둔다.
+3. 옛 훅 파일과 상태 파일을 지운다.
+   `git rm .claude/hooks/*.mjs && rm -f .claude/hooks/*.state.json`
+4. `.agents/hooks/blockGitMutation.config.json`을 확인한다. `allowCommitPush: true`이고 `requireHistoryDoc` 키가 없으면 새 훅은 기록 게이트를 켠다. 작업 기록을 `docs/history/`에 두지 않는 저장소는 `"requireHistoryDoc": false`를 넣는다.
+5. 미리 본 뒤 설치한다. 훅 파일 4개와 코어 규칙 사본은 create, `.claude/settings.json`과 설치 기록은 update로 나와야 한다. 옮긴 설정 파일은 그대로 쓴다. Codex도 쓰면 `--app both`, 검증자 게이트를 쓰지 않으면 `--verifier`를 뺀다.
+   `npx guksu-harness init . --app claude --verifier --dry-run`
+   `npx guksu-harness init . --app claude --verifier`
+6. `.gitignore`의 옛 상태 파일 경로를 `.agents/harness-backups/`·`.agents/hooks/verifierGate.*.state.json`·`.agents/hooks/verifierGate.*.tmp`로 바꾸고, `.agents/harness-install.json`을 커밋한다.
+7. `npx guksu-harness status`로 훅 4개가 current·등록됨인지 확인한다. `CLAUDE.md`·`AGENTS.md`에 하네스 절이 없다는 경고가 남으면 `assets/pointer.md`의 절을 옮겨 적는다.
+8. 남은 정리: `init`이 더하는 민감정보 거부 항목과 달리, 옛 설치본이 넣은 넓은 거부 항목(예시 파일까지 막는 패턴)은 프로젝트 항목으로 보고 남긴다. 필요 없으면 손으로 지운다. 문서에 남은 `.claude/hooks/` 경로도 고친다.
+
 ## 변경된 기본 정책
 
 v2.3.0부터 Claude 작성자 표기 제한은 `blockAttribution: true`를 설정한 경우에만 적용된다. 이전 정책을 유지하려는 프로젝트는 훅 업데이트와 함께 해당 설정을 추가한다. 커밋 허용(`allowCommitPush`)과 기록 요구(`requireHistoryDoc`)는 기존 설정을 그대로 따른다. 관리자는 이 권한 설정을 자동 변경하지 않는다.
