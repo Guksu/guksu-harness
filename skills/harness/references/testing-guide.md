@@ -16,6 +16,8 @@ node {이 스킬 경로}/scripts/validateHarness.mjs <프로젝트 경로>
 
 검사 항목:
 - 스킬: SKILL.md 존재, frontmatter `name`/`description` 존재(멀티라인 값 지원), name=디렉토리명 일치, 본문이 참조하는 `references/` 파일 실존, 500줄 초과 경고
+  - `references/` 경로는 앞 경로까지 읽는다. `references/a.md`·`./references/a.md`·`${CLAUDE_SKILL_DIR}/references/a.md`는 스킬 폴더 기준이다. `patterns/x/references/a.md`처럼 앞 경로가 붙으면 스킬 폴더 기준과 저장소 루트 기준 중 한 곳에 있으면 된다
+  - URL과 폴더 구조 그림(`├─`·`└─`·`│`가 있는 줄)의 경로는 검사하지 않는다. 그림의 경로는 위쪽 항목 기준이라 줄만으로 위치를 알 수 없다
 - 스킬 경로: 프로젝트 `.claude/skills/`(claude)와 `.agents/skills/`(codex) 양쪽을 검사한다
 - 에이전트 참조: 스킬 본문의 `agentType`/`agent_type`/`subagent_type` 값이 빌트인이 아니면 `.claude/agents/{name}.md` 실존 검사 — 누락 시 경고 (새 빌트인 타입 오탐 가능성 때문에 error가 아니라 warn이며, 커스텀 타입의 dead link면 반드시 수정한다)
 - description: 길이를 검사한다. 특정 트리거 키워드는 강제하지 않는다

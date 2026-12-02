@@ -66,7 +66,35 @@ const collectAgentNames = async ({ agentsRoot }) => {
   return names;
 };
 
-const validateSkillFile = async ({ skillDir, dirName, agentNames, issues }) => {
+// 본문이 가리키는 references/ 파일 경로를 앞 경로까지 통째로 읽는다.
+// - 경로 문자(/ . -)나 글자 바로 뒤에서는 시작하지 않는다. 그래야 "patterns/x/references/a.md"를
+//   "references/a.md"로 잘라 읽지 않고, URL(https://…/references/a.md)도 건너뛴다.
+// - 앞에 붙은 경로 변수(${CLAUDE_SKILL_DIR}/, $SKILL_DIR/)는 스킬 폴더를 뜻하므로 떼어 낸다.
+const REFERENCE_PATTERN =
+  /(?<![\w./-])(?<variable>\$\{\w+\}\/|\$\w+\/)?(?<path>(?:[\w.-]+\/)*references\/[\w./-]+\.\w+)/g;
+// 폴더 구조 그림(├─ └─ │)의 경로는 그림 위쪽 항목 기준이라 줄만 보고는 위치를 알 수 없다. 검사하지 않는다.
+const TREE_LINE_PATTERN = /[├└│]|^\s*[|`+]--/;
+
+const collectReferences = ({ content, skillDir, rootDir }) => {
+  const references = new Map();
+  for (const line of content.split('\n')) {
+    if (TREE_LINE_PATTERN.test(line)) continue;
+    for (const refMatch of line.matchAll(REFERENCE_PATTERN)) {
+      const referencedPath = refMatch.groups.path;
+      if (references.has(referencedPath)) continue;
+      // 스킬 폴더 기준이 기본이다. 앞 경로가 붙은 경로(skills/suta/references/a.md)는
+      // 저장소 루트 기준으로 쓰는 경우가 많아 루트 기준도 받아들인다.
+      // ${CLAUDE_PLUGIN_ROOT}/skills/x/references/a.md처럼 변수 뒤에 앞 경로가 붙어도 마찬가지다.
+      const prefixed = !/^(?:\.\/)?references\//.test(referencedPath);
+      const candidates = [join(skillDir, referencedPath)];
+      if (prefixed && rootDir) candidates.push(join(rootDir, referencedPath));
+      references.set(referencedPath, { referencedPath, candidates });
+    }
+  }
+  return [...references.values()];
+};
+
+const validateSkillFile = async ({ skillDir, dirName, rootDir, agentNames, issues }) => {
   const skillPath = join(skillDir, 'SKILL.md');
   if (!(await exists({ path: skillPath }))) {
     issues.push({ level: 'error', path: skillPath, message: 'SKILL.md가 없다' });
@@ -109,11 +137,12 @@ const validateSkillFile = async ({ skillDir, dirName, agentNames, issues }) => {
     });
   }
 
-  const referencedPaths = [...content.matchAll(/\b(references\/[\w./-]+\.\w+)/g)].map(
-    (refMatch) => refMatch[1],
-  );
-  for (const referencedPath of new Set(referencedPaths)) {
-    if (!(await exists({ path: join(skillDir, referencedPath) }))) {
+  for (const { referencedPath, candidates } of collectReferences({ content, skillDir, rootDir })) {
+    let found = false;
+    for (const candidate of candidates) {
+      if (await exists({ path: candidate })) found = true;
+    }
+    if (!found) {
       issues.push({
         level: 'error',
         path: skillPath,
@@ -145,12 +174,13 @@ const validateSkillFile = async ({ skillDir, dirName, agentNames, issues }) => {
   }
 };
 
-const validateSkillsRoot = async ({ skillsRoot, agentNames, issues }) => {
+const validateSkillsRoot = async ({ skillsRoot, rootDir, agentNames, issues }) => {
   for (const entry of await listDir({ path: skillsRoot })) {
     if (!entry.isDirectory()) continue;
     await validateSkillFile({
       skillDir: join(skillsRoot, entry.name),
       dirName: entry.name,
+      rootDir,
       agentNames,
       issues,
     });
@@ -473,9 +503,9 @@ export const validateHarness = async ({ rootDir }) => {
     ...(await collectAgentNames({ agentsRoot: join(rootDir, 'agents') })),
   ]);
   for (const parts of PROJECT_SKILL_ROOTS) {
-    await validateSkillsRoot({ skillsRoot: join(rootDir, ...parts), agentNames, issues });
+    await validateSkillsRoot({ skillsRoot: join(rootDir, ...parts), rootDir, agentNames, issues });
   }
-  await validateSkillsRoot({ skillsRoot: join(rootDir, 'skills'), agentNames, issues });
+  await validateSkillsRoot({ skillsRoot: join(rootDir, 'skills'), rootDir, agentNames, issues });
   await validateAgents({ agentsRoot: join(rootDir, '.claude', 'agents'), issues });
   await validateAgents({ agentsRoot: join(rootDir, 'agents'), issues });
   await validatePointerFile({ rootDir, issues });
