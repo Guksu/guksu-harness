@@ -87,6 +87,117 @@ test('본문이 참조하는 references/ 파일이 없으면 에러', async () =
   await rm(rootDir, { recursive: true, force: true });
 });
 
+// 스킬 안의 하위 폴더 경로 — "patterns/{패턴}/references/{문서}"를 references/{문서}로 잘라 읽으면 안 된다.
+const NESTED_SKILL = `---
+name: entry-skill
+description: "진입 스킬. UI 요청 시 사용."
+---
+
+| 상황 | 읽을 문서 |
+|---|---|
+| 색·글꼴 | \`patterns/layout-principles/references/tone.md\` |
+| 끝내기 전 | \`references/checklist.md\` |
+`;
+
+test('하위 폴더의 references 경로는 스킬 폴더 기준 전체 경로로 찾는다', async () => {
+  const rootDir = await makeFixture({
+    files: {
+      'skills/entry-skill/SKILL.md': NESTED_SKILL,
+      'skills/entry-skill/references/checklist.md': '# 확인',
+      'skills/entry-skill/patterns/layout-principles/references/tone.md': '# 색',
+    },
+  });
+  const issues = await validateHarness({ rootDir });
+  assert.deepEqual(issues.filter((issue) => issue.message.includes('본문이 참조하는')), []);
+  await rm(rootDir, { recursive: true, force: true });
+});
+
+test('하위 폴더의 references 파일이 정말 없으면 전체 경로로 에러', async () => {
+  const rootDir = await makeFixture({
+    files: {
+      'skills/entry-skill/SKILL.md': NESTED_SKILL,
+      'skills/entry-skill/references/checklist.md': '# 확인',
+      // 스킬 바로 아래 references/tone.md가 있어도 본문이 가리킨 하위 폴더 파일을 대신하지 않는다
+      'skills/entry-skill/references/tone.md': '# 다른 문서',
+    },
+  });
+  const issues = await validateHarness({ rootDir });
+  const missing = issues.filter((issue) => issue.message.includes('본문이 참조하는'));
+  assert.equal(missing.length, 1);
+  assert.equal(missing[0].level, 'error');
+  assert.ok(missing[0].message.includes('patterns/layout-principles/references/tone.md'));
+  await rm(rootDir, { recursive: true, force: true });
+});
+
+// 저장소 관리용 스킬 — 저장소 루트 기준 경로("skills/suta/references/catalog.md")와 폴더 구조 그림을 쓴다.
+const REPO_SKILL = `---
+name: add-skill
+description: "패턴 추가 파이프라인. 패턴 추가 요청 시 사용."
+---
+
+\`\`\`
+skills/suta/
+├─ SKILL.md
+├─ references/catalog.md         # 패턴 카탈로그
+└─ patterns/{pattern-name}/
+   └─ references/                # 상세
+\`\`\`
+
+1. \`npm run catalog\` — \`skills/suta/references/catalog.md\`를 다시 만든다.
+`;
+
+test('저장소 루트 기준 references 경로와 폴더 구조 그림은 오탐하지 않는다', async () => {
+  const rootDir = await makeFixture({
+    files: {
+      '.agents/skills/add-skill/SKILL.md': REPO_SKILL,
+      'skills/suta/SKILL.md': '---\nname: suta\ndescription: "진입 스킬."\n---\n',
+      'skills/suta/references/catalog.md': '# 카탈로그',
+    },
+  });
+  const issues = await validateHarness({ rootDir });
+  assert.deepEqual(issues.filter((issue) => issue.message.includes('본문이 참조하는')), []);
+  await rm(rootDir, { recursive: true, force: true });
+});
+
+test('저장소 루트 기준 references 파일이 정말 없으면 에러', async () => {
+  const rootDir = await makeFixture({
+    files: {
+      '.agents/skills/add-skill/SKILL.md': REPO_SKILL,
+      'skills/suta/SKILL.md': '---\nname: suta\ndescription: "진입 스킬."\n---\n',
+    },
+  });
+  const issues = await validateHarness({ rootDir });
+  const missing = issues.filter((issue) => issue.message.includes('본문이 참조하는'));
+  assert.equal(missing.length, 1);
+  assert.equal(missing[0].level, 'error');
+  assert.ok(missing[0].message.includes('skills/suta/references/catalog.md'));
+  await rm(rootDir, { recursive: true, force: true });
+});
+
+test('경로 변수·상대 경로로 쓴 references는 스킬 폴더 기준으로 검사하고 URL은 검사하지 않는다', async () => {
+  const skillBody = `---
+name: demo-skill
+description: "데모 스킬. 데모 작업 요청 시 사용."
+---
+
+- \`\${CLAUDE_SKILL_DIR}/references/var.md\`
+- [상세](./references/dot.md)
+- 원문: https://example.com/docs/references/remote.md
+`;
+  const rootDir = await makeFixture({
+    files: { '.claude/skills/demo-skill/SKILL.md': skillBody },
+  });
+  const issues = await validateHarness({ rootDir });
+  const messages = issues
+    .filter((issue) => issue.level === 'error' && issue.message.includes('본문이 참조하는'))
+    .map((issue) => issue.message)
+    .join('\n');
+  assert.ok(messages.includes('references/var.md'));
+  assert.ok(messages.includes('references/dot.md'));
+  assert.ok(!messages.includes('remote.md'));
+  await rm(rootDir, { recursive: true, force: true });
+});
+
 test('SKILL.md 본문이 500줄을 넘으면 경고', async () => {
   const longBody = ['---', 'name: demo-skill', 'description: "데모"', '---', '']
     .concat(Array.from({ length: 510 }, (_, index) => `line ${index}`))
