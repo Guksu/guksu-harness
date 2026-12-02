@@ -1,0 +1,57 @@
+name: Publish
+
+# package.json의 버전이 npm에 아직 없으면 그 커밋으로 npm에 올린다.
+# 토큰 대신 npm 신뢰하는 게시자(trusted publishing, OIDC)를 쓴다.
+# npmjs.com 패키지 설정 → Trusted Publisher → GitHub Actions에
+# 저장소 Guksu/guksu-harness, 워크플로 파일 publish.yml을 한 번 등록해야 한다.
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      NX_DAEMON: 'false'
+      GUKSU_RUNNER_MODULES: ${{ github.workspace }}/test/fixtures/native-runners/node_modules
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: 이미 올라간 버전인지 확인
+        id: version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if npm view "guksu-harness@$VERSION" version >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "guksu-harness@$VERSION은 이미 npm에 있다. 건너뛴다."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: 의존성 설치
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --prefix test/fixtures/native-runners --no-audit --no-fund
+      # 신뢰하는 게시자는 npm 11.5.1 이상이 필요하다
+      - name: npm 갱신
+        if: steps.version.outputs.skip == 'false'
+        run: npm install -g npm@^11.5.1
+      - name: 검사와 배포 (prepublishOnly가 check·test를 돌린다)
+        if: steps.version.outputs.skip == 'false'
+        run: npm publish --provenance --access public
